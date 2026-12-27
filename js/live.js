@@ -1,18 +1,33 @@
-// Live mode — Binance PAXGUSDT (tokenized gold) via public data endpoints.
-// PAXG is a PROXY for spot gold: trades 24/7 (incl. weekends when XAUUSD is
-// closed), price tracks spot closely but is not identical. UI labels it so.
-// api.binance.com is geo-restricted in some regions; data-api.binance.vision
-// is Binance's public market-data mirror and works where the main API doesn't.
+// Live feeds per symbol. Honest labels: proxies/delayed sources say so in UI.
+// Binance public data mirror (CORS ok): PAXGUSDT gold proxy, EURUSDT euro proxy.
+// Yahoo chart API (GBPUSD=X, NQ=F, YM=F): no CORS header, so browser fetch
+// usually fails -> caller falls back to bundled cached snapshot, labeled.
 'use strict';
-const LivePAXG = (() => {
+const SYMBOLS = {
+  XAUUSD: { label: 'طلا XAUUSD', decimals: 2, kind: 'binance', pair: 'PAXGUSDT',
+    liveLabel: 'PAXG لایو (پروکسی طلا، بایننس) — ۲۴/۷؛ قیمت دقیق اسپات نیست',
+    cached: 'data/xauusd-m1.json' },
+  EURUSD: { label: 'یورو EURUSD', decimals: 5, kind: 'binance', pair: 'EURUSDT',
+    liveLabel: 'EURUSDT لایو (پروکسی یورو، بایننس) — نزدیک به EURUSD، دقیقاً اسپات نیست',
+    cached: 'data/eurusd-m1.json' },
+  GBPUSD: { label: 'پوند GBPUSD', decimals: 5, kind: 'yahoo', pair: 'GBPUSD=X',
+    liveLabel: 'Yahoo GBPUSD=X (ممکن است با تأخیر باشد)',
+    cached: 'data/gbpusd-m1.json' },
+  NASDAQ: { label: 'نزدک NASDAQ', decimals: 2, kind: 'yahoo', pair: 'NQ=F',
+    liveLabel: 'Yahoo NQ=F فیوچرز نزدک (ممکن است با تأخیر باشد)',
+    cached: 'data/nasdaq-m1.json' },
+  DOW: { label: 'داو DOW', decimals: 2, kind: 'yahoo', pair: 'YM=F',
+    liveLabel: 'Yahoo YM=F فیوچرز داو (ممکن است با تأخیر باشد)',
+    cached: 'data/dow-m1.json' },
+};
+const LiveFeed = (() => {
   const REST = 'https://data-api.binance.vision/api/v3/klines';
-  const WS_URL = 'wss://data-stream.binance.vision/ws/paxgusdt@kline_1m';
-  let ws = null, pollTimer = null, reconTimer = null, backoff = 1000, active = false, onTick = null;
+  let ws = null, pollTimer = null, reconTimer = null, backoff = 1000, active = false, onTick = null, sym = null;
 
-  async function history(pages = 5) {           // 5×1000 M1 ≈ 3.5 days
+  async function binanceHistory(pair, pages = 5) {
     const out = []; let end = Date.now();
     for (let i = 0; i < pages; i++) {
-      const r = await fetch(`${REST}?symbol=PAXGUSDT&interval=1m&limit=1000&endTime=${end}`);
+      const r = await fetch(`${REST}?symbol=${pair}&interval=1m&limit=1000&endTime=${end}`);
       if (!r.ok) throw new Error('Binance REST ' + r.status);
       const rows = await r.json();
       if (!rows.length) break;
@@ -23,10 +38,26 @@ const LivePAXG = (() => {
     const seen = new Map(out.map(c => [c.t, c]));
     return [...seen.values()].sort((a, b) => a.t - b.t);
   }
+  async function yahooHistory(pair) {
+    const u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(pair)}?interval=1m&range=5d`;
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('Yahoo ' + r.status);
+    const d = await r.json();
+    const res = d?.chart?.result?.[0];
+    if (!res?.timestamp) throw new Error('Yahoo empty');
+    const q = res.indicators.quote[0], out = [];
+    res.timestamp.forEach((t, i) => {
+      const [o, h, l, c] = [q.open[i], q.high[i], q.low[i], q.close[i]];
+      if ([o, h, l, c].every(Number.isFinite)) out.push({ t, o, h, l, c });
+    });
+    if (!out.length) throw new Error('Yahoo empty');
+    return out;
+  }
   function connectWS() {
-    if (!active) return;
-    try { ws = new WebSocket(WS_URL); } catch { return scheduleReconnect(); }
-    ws.onopen = () => { backoff = 1000; onTick?.('ws'); };
+    if (!active || sym.kind !== 'binance') return;
+    try { ws = new WebSocket(`wss://data-stream.binance.vision/ws/${sym.pair.toLowerCase()}@kline_1m`); }
+    catch { return scheduleReconnect(); }
+    ws.onopen = () => { backoff = 1000; };
     ws.onmessage = ev => {
       try {
         const k = JSON.parse(ev.data).k; if (!k) return;
@@ -37,31 +68,38 @@ const LivePAXG = (() => {
     ws.onerror = () => { try { ws.close(); } catch {} };
   }
   function scheduleReconnect() {
-    if (!active) return;
-    if (reconTimer) return;
+    if (!active || reconTimer) return;
     reconTimer = setTimeout(() => { reconTimer = null; connectWS(); }, backoff);
     backoff = Math.min(30000, backoff * 2);
   }
   function startPoll() {
     if (pollTimer) return;
+    const ms = sym.kind === 'binance' ? 10000 : 60000;
     pollTimer = setInterval(async () => {
       try {
-        const r = await fetch(`${REST}?symbol=PAXGUSDT&interval=1m&limit=2`);
-        const rows = await r.json();
-        for (const k of rows) onTick?.('tick', { t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4] });
+        if (sym.kind === 'binance') {
+          const r = await fetch(`${REST}?symbol=${sym.pair}&interval=1m&limit=2`);
+          for (const k of await r.json()) onTick?.('tick', { t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4] });
+        } else {
+          const rows = await yahooHistory(sym.pair);
+          onTick?.('history', rows);
+        }
       } catch {}
-    }, 10000);   // REST heartbeat: WS is silent when PAXG has no trades
+    }, ms);
   }
-  function stopPoll() { clearInterval(pollTimer); pollTimer = null; }
   return {
-    label: 'PAXG لایو (پروکسی طلا، بایننس) — ۲۴/۷، آخر هفته هم معامله می‌شود؛ قیمت دقیق اسپات نیست',
-    async start(cb) {
-      onTick = cb; active = true;
-      const candles = await history();
+    async start(symbolKey, cb) {
+      this.stop();
+      sym = SYMBOLS[symbolKey]; onTick = cb; active = true;
+      const candles = sym.kind === 'binance' ? await binanceHistory(sym.pair) : await yahooHistory(sym.pair);
       connectWS(); startPoll();
       return candles;
     },
-    stop() { active = false; stopPoll(); clearTimeout(reconTimer); reconTimer = null; try { ws?.close(); } catch {} ws = null; },
+    stop() {
+      active = false; clearInterval(pollTimer); pollTimer = null;
+      clearTimeout(reconTimer); reconTimer = null;
+      try { ws?.close(); } catch {} ws = null;
+    },
     get active() { return active; }
   };
 })();

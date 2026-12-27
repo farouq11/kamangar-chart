@@ -1,10 +1,10 @@
 // Service worker — cache app shell + cached candles for offline use.
 // Relative paths only: works under GitHub Pages subpath /kamangar-chart/.
-const CACHE = 'kamangar-chart-v2';
+const CACHE = 'kamangar-chart-v3';
 const SHELL = [
   '.', 'index.html', 'manifest.webmanifest',
   'js/data.js', 'js/live.js', 'js/chart.js',
-  'data/xauusd-m1.json', 'icons/icon.svg'
+  'data/xauusd-m1.json', 'data/eurusd-m1.json', 'data/gbpusd-m1.json', 'data/nasdaq-m1.json', 'data/dow-m1.json', 'icons/icon.svg'
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE)

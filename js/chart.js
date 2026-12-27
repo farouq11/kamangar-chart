@@ -9,11 +9,17 @@ const SESSIONS = [
 ];
 const TFS = { M1: 60, M5: 300, M15: 900, H1: 3600 };
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-let m1 = [], candles = [], tf = 'M15', sourceLabel = '';
-let view = { start: 0, count: 220 };           // visible candle window
+let m1 = [], candles = [], tf = 'M15', sourceLabel = '', symbol = 'XAUUSD';
+const DEC = () => SYMBOLS[symbol].decimals;
+const fmtP = v => v.toFixed(DEC());
+let view = { start: 0, count: 220 };           // visible window, float candle units (smooth pan/zoom)
 let mouse = null, tool = null, drag = null;
 let drawings = { zones: [], lines: [] };
-try { const d = JSON.parse(localStorage.getItem('kc-drawings')); if (d && Array.isArray(d.zones) && Array.isArray(d.lines)) drawings = d; } catch {}
+function loadDrawings() {
+  drawings = { zones: [], lines: [] };
+  try { const d = JSON.parse(localStorage.getItem('kc-drawings-' + symbol)); if (d && Array.isArray(d.zones) && Array.isArray(d.lines)) drawings = d; } catch {}
+}
+loadDrawings();
 
 function aggregate(sec) {
   const out = []; let cur = null;
@@ -57,7 +63,7 @@ function leftoverLiquidity() {
     for (const [kind, price] of [['H', s.hi], ['L', s.lo]]) {
       if (price == null) continue;
       const swept = m1.some(c => c.t >= s.t1 && (kind === 'H' ? c.h > price : c.l < price));
-      if (!swept) out.push({ price, label: `${s.name} ${kind} ${price.toFixed(2)}`, color: s.line });
+      if (!swept) out.push({ price, label: `${s.name} ${kind} ${fmtP(price)}`, color: s.line });
     }
   }
   _liqCache = { t: lastT, out: out.slice(-14) }; return _liqCache.out;
@@ -72,21 +78,22 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
   const axisW = 64, plotW = W - axisW, plotH = H - 22;
-  const vis = candles.slice(view.start, view.start + view.count);
+  const i0 = Math.max(0, Math.floor(view.start)), i1 = Math.min(candles.length, Math.ceil(view.start + view.count));
+  const vis = candles.slice(i0, i1);
   if (!vis.length) return;
   let hi = -Infinity, lo = Infinity;
   for (const c of vis) { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); }
   const pad = (hi - lo) * 0.08 || 1; hi += pad; lo -= pad;
-  const x = i => (i + 0.5) / view.count * plotW;
+  const x = i => (i0 + i - view.start + 0.5) / view.count * plotW;
   const y = p => (hi - p) / (hi - lo) * plotH;
-  const t2x = t => x((t - vis[0].t) / TFS[tf] - 0.5) + (plotW / view.count) / 2;
+  const t2x = t => ((t - vis[0].t) / TFS[tf] + i0 - view.start) / view.count * plotW;
   cv._geom = { plotW, plotH, hi, lo, t0: vis[0].t };
   // grid + price axis
   ctx.font = '11px system-ui'; ctx.textBaseline = 'middle';
   for (let i = 0; i <= 6; i++) {
     const p = lo + (hi - lo) * i / 6, yy = y(p);
     ctx.strokeStyle = '#21262d'; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
-    ctx.fillStyle = '#8b949e'; ctx.fillText(p.toFixed(2), plotW + 6, yy);
+    ctx.fillStyle = '#8b949e'; ctx.fillText(fmtP(p), plotW + 6, yy);
   }
   // session boxes
   if (document.getElementById('optSessions').checked) {
@@ -119,7 +126,7 @@ function draw() {
   }
   for (const p of drawings.lines) {
     ctx.strokeStyle = '#bc8cff'; ctx.beginPath(); ctx.moveTo(0, y(p)); ctx.lineTo(plotW, y(p)); ctx.stroke();
-    ctx.fillStyle = '#bc8cff'; ctx.fillText(p.toFixed(2), plotW + 6, y(p) - 8);
+    ctx.fillStyle = '#bc8cff'; ctx.fillText(fmtP(p), plotW + 6, y(p) - 8);
   }
   if (drag && drag.kind === 'zone') {
     ctx.strokeStyle = '#f0b90b';
@@ -151,10 +158,10 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(mouse.x, 0); ctx.lineTo(mouse.x, plotH);
     ctx.moveTo(0, mouse.y); ctx.lineTo(plotW, mouse.y); ctx.stroke(); ctx.setLineDash([]);
     const p = hi - mouse.y / plotH * (hi - lo);
-    const i = Math.min(vis.length - 1, Math.max(0, Math.floor(mouse.x / plotW * view.count)));
+    const i = Math.min(vis.length - 1, Math.max(0, Math.floor(view.start + mouse.x / plotW * view.count) - i0));
     const c = vis[i];
     document.getElementById('info').textContent =
-      `${tf} · ${fmtTime(c.t)} Tehran · O ${c.o.toFixed(2)} H ${c.h.toFixed(2)} L ${c.l.toFixed(2)} C ${c.c.toFixed(2)} · cursor ${p.toFixed(2)} · source: ${sourceLabel}`;
+      `${tf} · ${fmtTime(c.t)} Tehran · O ${fmtP(c.o)} H ${fmtP(c.h)} L ${fmtP(c.l)} C ${fmtP(c.c)} · cursor ${fmtP(p)} · source: ${sourceLabel}`;
   }
 }
 function setTF(name) {
@@ -164,39 +171,88 @@ function setTF(name) {
   document.querySelectorAll('#tfs button').forEach(b => b.classList.toggle('on', b.textContent === tf));
   draw();
 }
-function saveDrawings() { localStorage.setItem('kc-drawings', JSON.stringify(drawings)); }
+function saveDrawings() { localStorage.setItem('kc-drawings-' + symbol, JSON.stringify(drawings)); }
 function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 function priceAt(yy) { const g = cv._geom; return g.hi - yy / g.plotH * (g.hi - g.lo); }
-function timeAt(xx) { const g = cv._geom; return g.t0 + (xx / g.plotW * view.count) * TFS[tf]; }
+function timeAt(xx) { const g = cv._geom; return g.t0 + ((view.start - Math.floor(view.start)) + xx / g.plotW * view.count) * TFS[tf]; }
 
+// ---- Pan / zoom: float view window, wheel-to-cursor, drag, pinch, buttons ----
+function clampView() {
+  view.count = Math.max(15, Math.min(Math.max(15, candles.length), view.count));
+  view.start = Math.max(0, Math.min(Math.max(0, candles.length - view.count), view.start));
+}
+function zoomAt(px, factor) {              // factor<1 zoom in, >1 zoom out; px = cursor x
+  const plotW = cv._geom?.plotW || cv.clientWidth - 64;
+  const anchor = view.start + (px / plotW) * view.count;   // candle index under cursor
+  view.count *= factor;
+  clampView();
+  view.start = anchor - (px / plotW) * view.count;
+  clampView(); draw();
+}
+function resetView() {
+  view.count = Math.min(220, candles.length || 220);
+  view.start = Math.max(0, candles.length - view.count);
+  draw();
+}
+const pointers = new Map();
+let pinch = null;
 cv.addEventListener('pointerdown', e => {
   const p = pos(e); cv.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, p);
+  if (pointers.size === 2) {               // start pinch, cancel pan/draw
+    const [a, b] = [...pointers.values()];
+    pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), count0: view.count, midX: (a.x + b.x) / 2, start0: view.start };
+    drag = null; return;
+  }
   if (tool === 'zone') drag = { kind: 'zone', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-  else if (tool === 'line') { drawings.lines.push(+priceAt(p.y).toFixed(2)); saveDrawings(); setTool(null); draw(); }
+  else if (tool === 'line') { drawings.lines.push(+priceAt(p.y).toFixed(DEC())); saveDrawings(); setTool(null); draw(); }
   else drag = { kind: 'pan', x0: p.x, start0: view.start };
 });
 cv.addEventListener('pointermove', e => {
   mouse = pos(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, mouse);
+  if (pinch && pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d > 0) {
+      const plotW = cv._geom?.plotW || cv.clientWidth - 64;
+      const anchor = pinch.start0 + (pinch.midX / plotW) * pinch.count0;
+      view.count = pinch.count0 * (pinch.d0 / d);
+      clampView();
+      view.start = anchor - (pinch.midX / plotW) * view.count;
+      clampView();
+    }
+    draw(); return;
+  }
   if (drag?.kind === 'pan') {
-    const per = cv._geom.plotW / view.count;
-    view.start = Math.max(0, Math.min(Math.max(0, candles.length - 10), drag.start0 - Math.round((mouse.x - drag.x0) / per)));
+    const per = (cv._geom?.plotW || cv.clientWidth - 64) / view.count;
+    view.start = drag.start0 - (mouse.x - drag.x0) / per;
+    clampView();
   } else if (drag?.kind === 'zone') { drag.x1 = mouse.x; drag.y1 = mouse.y; }
   draw();
 });
-cv.addEventListener('pointerup', () => {
+function endPointer(e) {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
   if (drag?.kind === 'zone' && Math.abs(drag.x1 - drag.x0) > 4) {
-    drawings.zones.push({ t0: timeAt(drag.x0), t1: timeAt(drag.x1), p0: +priceAt(drag.y0).toFixed(2), p1: +priceAt(drag.y1).toFixed(2) });
+    drawings.zones.push({ t0: timeAt(drag.x0), t1: timeAt(drag.x1), p0: +priceAt(drag.y0).toFixed(DEC()), p1: +priceAt(drag.y1).toFixed(DEC()) });
     saveDrawings(); setTool(null);
   }
-  drag = null; draw();
-});
+  if (pointers.size === 0) drag = null;
+  draw();
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
 cv.addEventListener('wheel', e => {
   e.preventDefault();
-  const f = e.deltaY > 0 ? 1.2 : 0.83;
-  view.count = Math.max(30, Math.min(candles.length, Math.round(view.count * f)));
-  view.start = Math.max(0, Math.min(candles.length - view.count, view.start));
-  draw();
+  const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? cv.clientHeight : 1;
+  const factor = Math.exp(e.deltaY * unit * 0.0015);
+  zoomAt(pos(e).x, Math.max(0.5, Math.min(2, factor)));
 }, { passive: false });
+cv.addEventListener('dblclick', resetView);
+document.getElementById('zoomIn').onclick = () => zoomAt((cv._geom?.plotW || cv.clientWidth) / 2, 0.7);
+document.getElementById('zoomOut').onclick = () => zoomAt((cv._geom?.plotW || cv.clientWidth) / 2, 1.43);
+document.getElementById('zoomReset').onclick = resetView;
 function setTool(t) {
   tool = t;
   document.getElementById('toolZone').classList.toggle('on', t === 'zone');
@@ -218,7 +274,7 @@ for (const name of Object.keys(TFS)) {
   const b = document.createElement('button'); b.textContent = name;
   b.onclick = () => setTF(name); tfsEl.appendChild(b);
 }
-// ---- Live mode (PAXG proxy) ----
+// ---- Live mode + watchlist ----
 let liveOn = false;
 function applyTick(c) {
   const last = m1[m1.length - 1];
@@ -227,33 +283,55 @@ function applyTick(c) {
   else if (c.t === last.t) m1[m1.length - 1] = c;
   else return;
   if (m1.length > 12000) m1.splice(0, m1.length - 12000);
+  _liqCache.t = -1;
   candles = aggregate(TFS[tf]);
   if (atEnd) view.start = Math.max(0, candles.length - view.count);
   draw();
 }
+async function loadCached() {
+  const r = await fetch(SYMBOLS[symbol].cached);
+  if (!r.ok) throw new Error('cached fetch ' + r.status);
+  const d = await r.json();
+  m1 = d.candles;
+  sourceLabel = `${d.source || SYMBOLS[symbol].label} · کش‌شده، لایو نیست`;
+}
 async function setLive(on) {
   const btn = document.getElementById('liveBtn');
+  document.getElementById('symbolLabel').textContent = SYMBOLS[symbol].label;
   if (!on) {
-    liveOn = false; LivePAXG.stop(); btn.classList.remove('on'); btn.textContent = '● لایو';
-    const d = await SampleAdapter.load(); m1 = d.candles;
-    sourceLabel = `${d.source} · cached, not live`;
-    document.getElementById('symbolLabel').textContent = 'XAUUSD (کش‌شده)';
+    liveOn = false; LiveFeed.stop(); btn.classList.remove('on'); btn.textContent = '● لایو';
+    await loadCached();
     document.getElementById('info').textContent = sourceLabel; setTF(tf); return;
   }
   btn.textContent = '● در حال اتصال…';
   try {
-    m1 = await LivePAXG.start((kind, c) => { if (kind === 'tick') applyTick(c); });
+    m1 = await LiveFeed.start(symbol, (kind, c) => {
+      if (kind === 'tick') applyTick(c);
+      else if (kind === 'history') { m1 = c; _liqCache.t = -1; candles = aggregate(TFS[tf]); draw(); }
+    });
     liveOn = true; btn.classList.add('on'); btn.textContent = '● لایو روشن';
-    sourceLabel = LivePAXG.label;
-    document.getElementById('symbolLabel').textContent = 'PAXG لایو (پروکسی طلا)';
-    document.getElementById('info').textContent = sourceLabel; setTF(tf);
+    sourceLabel = SYMBOLS[symbol].liveLabel;
   } catch (err) {
-    btn.textContent = '● لایو (خطا)';
-    document.getElementById('info').textContent = 'Live error: ' + err.message + ' — cached data shown.';
-    const d = await SampleAdapter.load(); m1 = d.candles; sourceLabel = d.source + ' · cached'; setTF(tf);
+    liveOn = false; LiveFeed.stop(); btn.classList.remove('on'); btn.textContent = '● لایو (کش‌شده)';
+    await loadCached();
+    sourceLabel += ' · اتصال لایو نشد: ' + err.message;
   }
+  document.getElementById('info').textContent = sourceLabel; setTF(tf);
 }
 document.getElementById('liveBtn').onclick = () => setLive(!liveOn);
+const wlEl = document.getElementById('watchlist');
+for (const key of Object.keys(SYMBOLS)) {
+  const b = document.createElement('button');
+  b.textContent = SYMBOLS[key].label; b.dataset.sym = key;
+  b.onclick = () => {
+    if (symbol === key) return;
+    symbol = key; loadDrawings(); _liqCache.t = -1;
+    wlEl.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.sym === key));
+    setLive(true);
+  };
+  wlEl.appendChild(b);
+}
+wlEl.querySelector('button').classList.add('on');
 
 // Default: live on open (user order 2026-12-27); cached fallback inside setLive.
 setTF('M15');
