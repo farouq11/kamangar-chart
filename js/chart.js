@@ -12,7 +12,8 @@ const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 let m1 = [], candles = [], tf = 'M15', sourceLabel = '';
 let view = { start: 0, count: 220 };           // visible candle window
 let mouse = null, tool = null, drag = null;
-let drawings = JSON.parse(localStorage.getItem('kc-drawings') || '{"zones":[],"lines":[]}');
+let drawings = { zones: [], lines: [] };
+try { const d = JSON.parse(localStorage.getItem('kc-drawings')); if (d && Array.isArray(d.zones) && Array.isArray(d.lines)) drawings = d; } catch {}
 
 function aggregate(sec) {
   const out = []; let cur = null;
@@ -37,14 +38,19 @@ function sessionInstances(t0, t1) {
       const a = d + s.start * 60, b = d + s.end * 60;
       if (b < t0 || a > t1) continue;
       let hi = -Infinity, lo = Infinity;
-      for (const c of m1) if (c.t >= a && c.t < b) { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); }
+      let lo_i = 0, hi_i = m1.length;
+      while (lo_i < hi_i) { const mid = (lo_i + hi_i) >> 1; if (m1[mid].t < a) lo_i = mid + 1; else hi_i = mid; }
+      for (let i = lo_i; i < m1.length && m1[i].t < b; i++) { hi = Math.max(hi, m1[i].h); lo = Math.min(lo, m1[i].l); }
       out.push({ ...s, t0: a, t1: b, hi: isFinite(hi) ? hi : null, lo: isFinite(lo) ? lo : null });
     }
   return out;
 }
 // Leftover liquidity: session H/L from the last 5 days not swept by later price.
+let _liqCache = { t: -1, out: [] };
 function leftoverLiquidity() {
   if (!m1.length) return [];
+  const lastT = m1[m1.length - 1].t;
+  if (_liqCache.t === lastT) return _liqCache.out;
   const last = m1[m1.length - 1].t, out = [];
   for (const s of sessionInstances(last - 5 * 86400, last)) {
     if (s.t1 >= last) continue;
@@ -54,7 +60,7 @@ function leftoverLiquidity() {
       if (!swept) out.push({ price, label: `${s.name} ${kind} ${price.toFixed(2)}`, color: s.line });
     }
   }
-  return out.slice(-14);
+  _liqCache = { t: lastT, out: out.slice(-14) }; return _liqCache.out;
 }
 function fmtTime(t) {
   const d = new Date((t + TEHRAN) * 1000);
@@ -62,7 +68,7 @@ function fmtTime(t) {
 }
 function draw() {
   const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
-  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
   const axisW = 64, plotW = W - axisW, plotH = H - 22;
@@ -173,7 +179,7 @@ cv.addEventListener('pointermove', e => {
   mouse = pos(e);
   if (drag?.kind === 'pan') {
     const per = cv._geom.plotW / view.count;
-    view.start = Math.max(0, Math.min(candles.length - 10, drag.start0 - Math.round((mouse.x - drag.x0) / per)));
+    view.start = Math.max(0, Math.min(Math.max(0, candles.length - 10), drag.start0 - Math.round((mouse.x - drag.x0) / per)));
   } else if (drag?.kind === 'zone') { drag.x1 = mouse.x; drag.y1 = mouse.y; }
   draw();
 });
@@ -212,10 +218,43 @@ for (const name of Object.keys(TFS)) {
   const b = document.createElement('button'); b.textContent = name;
   b.onclick = () => setTF(name); tfsEl.appendChild(b);
 }
-SampleAdapter.load().then(d => {
-  m1 = d.candles;
+// ---- Live mode (PAXG proxy) ----
+let liveOn = false;
+function applyTick(c) {
   const last = m1[m1.length - 1];
-  sourceLabel = `${d.source} · last candle ${fmtTime(last.t)} Tehran (cached, not live)`;
-  document.getElementById('info').textContent = sourceLabel;
-  setTF('M15');
-}).catch(err => { document.getElementById('info').textContent = 'Data error: ' + err.message + ' — serve over http (see README), file:// blocks fetch.'; });
+  const atEnd = view.start + view.count >= candles.length - 1;
+  if (!last || c.t > last.t) m1.push(c);
+  else if (c.t === last.t) m1[m1.length - 1] = c;
+  else return;
+  if (m1.length > 12000) m1.splice(0, m1.length - 12000);
+  candles = aggregate(TFS[tf]);
+  if (atEnd) view.start = Math.max(0, candles.length - view.count);
+  draw();
+}
+async function setLive(on) {
+  const btn = document.getElementById('liveBtn');
+  if (!on) {
+    liveOn = false; LivePAXG.stop(); btn.classList.remove('on'); btn.textContent = '● لایو';
+    const d = await SampleAdapter.load(); m1 = d.candles;
+    sourceLabel = `${d.source} · cached, not live`;
+    document.getElementById('symbolLabel').textContent = 'XAUUSD (کش‌شده)';
+    document.getElementById('info').textContent = sourceLabel; setTF(tf); return;
+  }
+  btn.textContent = '● در حال اتصال…';
+  try {
+    m1 = await LivePAXG.start((kind, c) => { if (kind === 'tick') applyTick(c); });
+    liveOn = true; btn.classList.add('on'); btn.textContent = '● لایو روشن';
+    sourceLabel = LivePAXG.label;
+    document.getElementById('symbolLabel').textContent = 'PAXG لایو (پروکسی طلا)';
+    document.getElementById('info').textContent = sourceLabel; setTF(tf);
+  } catch (err) {
+    btn.textContent = '● لایو (خطا)';
+    document.getElementById('info').textContent = 'Live error: ' + err.message + ' — cached data shown.';
+    const d = await SampleAdapter.load(); m1 = d.candles; sourceLabel = d.source + ' · cached'; setTF(tf);
+  }
+}
+document.getElementById('liveBtn').onclick = () => setLive(!liveOn);
+
+// Default: live on open (user order 2026-12-27); cached fallback inside setLive.
+setTF('M15');
+setLive(true);

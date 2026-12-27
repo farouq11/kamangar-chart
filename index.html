@@ -18,7 +18,7 @@
 </head>
 <body>
 <header>
-  <b>Kamangar Chart</b><span>XAUUSD</span>
+  <b>Kamangar Chart</b><span id="symbolLabel">PAXG لایو (پروکسی طلا)</span><button id="liveBtn" class="on">● لایو</button>
   <span id="tfs"></span><span class="sp"></span>
   <label><input type="checkbox" id="optSessions" checked> Sessions</label>
   <label><input type="checkbox" id="optLiq" checked> Leftover liquidity</label>
@@ -31,6 +31,7 @@
 <div id="info">loading…</div>
 <div id="wrap"><canvas id="cv"></canvas></div>
 <script src="js/data.js"></script>
+<script src="js/live.js"></script>
 <script src="js/chart.js"></script>
 </body>
 </html>

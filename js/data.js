@@ -21,7 +21,7 @@ const FileAdapter = {
     const j = JSON.parse(await file.text());
     const rows = Array.isArray(j) ? j : j.candles;
     const candles = rows.map(r => ({
-      t: r.t ?? r.time, o: r.o ?? r.open, h: r.h ?? r.high, l: r.l ?? r.low, c: r.c ?? r.close
+      t: (r.t ?? r.time) > 1e12 ? (r.t ?? r.time) / 1000 : (r.t ?? r.time), o: r.o ?? r.open, h: r.h ?? r.high, l: r.l ?? r.low, c: r.c ?? r.close
     })).filter(c => [c.t, c.o, c.h, c.l, c.c].every(Number.isFinite)).sort((a, b) => a.t - b.t);
     return { symbol: j.symbol || 'XAUUSD', source: 'file: ' + file.name, candles };
   }
