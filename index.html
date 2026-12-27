@@ -3,7 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kamangar Chart — internal TradingView</title>
+<title>Kamangar Chart — چارت کمانگر</title>
+<meta name="theme-color" content="#0d1117">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
   :root{--bg:#0d1117;--panel:#161b22;--text:#e6edf3;--muted:#8b949e;--accent:#f0b90b;--border:#30363d}
   *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
@@ -25,7 +32,7 @@
   <label><input type="checkbox" id="optEma"> EMA 20/50</label>
   <button id="toolZone">▭ Zone</button>
   <button id="toolLine">― Line</button>
-  <button id="clearDraw">Clear drawings</button>
+  <button id="clearDraw">Clear drawings</button><button id="installBtn" hidden>📲 نصب اپ</button>
   <label title="Load M1 JSON candles">📂<input type="file" id="fileInput" accept=".json" hidden></label>
 </header>
 <div id="info">loading…</div>
@@ -33,5 +40,18 @@
 <script src="js/data.js"></script>
 <script src="js/live.js"></script>
 <script src="js/chart.js"></script>
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); deferredInstall = e;
+  document.getElementById('installBtn').hidden = false;
+});
+document.getElementById('installBtn').onclick = async () => {
+  if (!deferredInstall) return;
+  deferredInstall.prompt(); await deferredInstall.userChoice;
+  deferredInstall = null; document.getElementById('installBtn').hidden = true;
+};
+</script>
 </body>
 </html>
