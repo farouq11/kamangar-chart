@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fa" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kamangar Chart — internal TradingView</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--text:#e6edf3;--muted:#8b949e;--accent:#f0b90b;--border:#30363d}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--border)}
+  header b{color:var(--accent)} .sp{flex:1}
+  button{background:#21262d;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer}
+  button.on{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600}
+  label{color:var(--muted);display:flex;gap:4px;align-items:center;cursor:pointer}
+  #info{padding:6px 12px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--border)}
+  #wrap{position:relative;height:calc(100vh - 96px)} canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+</style>
+</head>
+<body>
+<header>
+  <b>Kamangar Chart</b><span>XAUUSD</span>
+  <span id="tfs"></span><span class="sp"></span>
+  <label><input type="checkbox" id="optSessions" checked> Sessions</label>
+  <label><input type="checkbox" id="optLiq" checked> Leftover liquidity</label>
+  <label><input type="checkbox" id="optEma"> EMA 20/50</label>
+  <button id="toolZone">▭ Zone</button>
+  <button id="toolLine">― Line</button>
+  <button id="clearDraw">Clear drawings</button>
+  <label title="Load M1 JSON candles">📂<input type="file" id="fileInput" accept=".json" hidden></label>
+</header>
+<div id="info">loading…</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<script src="js/data.js"></script>
+<script src="js/chart.js"></script>
+</body>
+</html>

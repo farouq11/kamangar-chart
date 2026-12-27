@@ -1,0 +1,54 @@
+# Kamangar Chart — تردینگ‌ویوی داخلی ما
+
+چارت داخلی و همیشگی خودمان برای XAUUSD و مدل HUNTING؛ بدون وابستگی به TradingView، بدون CDN، آفلاین کار می‌کند.
+
+Internal, permanent TradingView-like chart for XAUUSD / HUNTING. Zero dependencies, no CDN, works offline.
+
+## اجرا / Run
+
+```sh
+cd kamangar-chart
+python3 -m http.server 8765
+# open http://localhost:8765
+```
+
+(باز کردن مستقیم فایل با `file://` کار نمی‌کند چون مرورگر fetch داده را بلاک می‌کند.)
+
+## امکانات / Features
+
+- کندل XAUUSD با تایم‌فریم M1 / M5 / M15 / H1 (از داده M1 ساخته می‌شود)
+- باکس سشن جدا: آسیا ۰۰:۴۵–۰۸:۳۰، لندن ۱۱:۳۰–۲۰:۳۰، نیویورک ۱۶:۳۰–۰۱:۳۰ (تهران) + سقف/کف هر سشن
+- خط نقدینگی جامانده: سقف/کف سشن‌های ۵ روز اخیر که هنوز هانت نشده‌اند
+- رسم زون/POI مستطیلی و خط افقی، ذخیره در localStorage
+- EMA 20/50، کراس‌هیر با OHLC، پن با درگ، زوم با اسکرول
+- بارگذاری فایل JSON کندل از دکمه 📂
+
+## داده / Data — صادقانه
+
+- داده همراه پروژه (`data/xauusd-m1.json`) **کش‌شده و غیرزنده** است: اسنپ‌شات فید دموی اکسنس + فال‌بک Dukascopy، تا ۲۴ دسامبر ۲۰۲۶. هدر چارت همیشه منبع و آخرین کندل را نشان می‌دهد؛ قیمت زنده جعلی نداریم.
+- تازه‌سازی داده عمومی: `node tools/fetch-dukascopy.mjs` (Dukascopy datafeed، کندل M1 بید؛ فید و اسپردش با اکسنس فرق دارد).
+- `tools/session_boxes.py` همان اندیکاتور باکس سشن پایتونی برای خروجی تصویری/گزارش است.
+
+## معماری / Architecture
+
+```
+index.html      UI shell
+js/data.js      adapter interface: load() -> {symbol, source, candles[{t,o,h,l,c}]}
+js/chart.js     canvas renderer, sessions, liquidity, drawings (no deps)
+data/           bundled cached candles
+tools/          data refresh + python session boxes
+```
+
+آداپترها: `SampleAdapter` (داده همراه)، `FileAdapter` (فایل کاربر)، `LiveAdapter` (اسکلت، هنوز وصل نیست).
+
+## نقشه راه / Roadmap
+
+1. فید زنده: اتصال `LiveAdapter` به دیمن mt-use (HTTP) یا وب‌سوکت بروکر؛ رفرش خودکار کندل جاری.
+2. نمادهای بیشتر (EURUSD, GBPUSD, Dow, Nasdaq) و واچ‌لیست.
+3. ابزار بیشتر: فیبوناچی، خط روند، لیبل زون، خروجی عکس چارت برای ژورنال/X.
+4. سینک زون‌های کشیده‌شده با نقشه سشن شکارها (خواندن/نوشتن JSON مشترک).
+5. PWA برای نصب روی گوشی.
+
+## مجوز / License
+
+MIT

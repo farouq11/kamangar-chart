@@ -1,0 +1,221 @@
+// Kamangar Chart — dependency-free canvas chart (offline, no CDN).
+// Sessions are Asia/Tehran wall-clock (UTC+3:30, no DST in Iran since 2022).
+'use strict';
+const TEHRAN = 3.5 * 3600;
+const SESSIONS = [
+  { name: 'Asia',    start: 0 * 60 + 45,  end: 8 * 60 + 30,  color: 'rgba(56,139,253,.13)',  line: '#388bfd' },
+  { name: 'London',  start: 11 * 60 + 30, end: 20 * 60 + 30, color: 'rgba(240,140,0,.11)',   line: '#f08c00' },
+  { name: 'NewYork', start: 16 * 60 + 30, end: 25 * 60 + 30, color: 'rgba(248,81,73,.10)',   line: '#f85149' },
+];
+const TFS = { M1: 60, M5: 300, M15: 900, H1: 3600 };
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let m1 = [], candles = [], tf = 'M15', sourceLabel = '';
+let view = { start: 0, count: 220 };           // visible candle window
+let mouse = null, tool = null, drag = null;
+let drawings = JSON.parse(localStorage.getItem('kc-drawings') || '{"zones":[],"lines":[]}');
+
+function aggregate(sec) {
+  const out = []; let cur = null;
+  for (const c of m1) {
+    const bucket = Math.floor(c.t / sec) * sec;
+    if (!cur || cur.t !== bucket) { cur = { t: bucket, o: c.o, h: c.h, l: c.l, c: c.c }; out.push(cur); }
+    else { cur.h = Math.max(cur.h, c.h); cur.l = Math.min(cur.l, c.l); cur.c = c.c; }
+  }
+  return out;
+}
+function ema(vals, n) {
+  const k = 2 / (n + 1); let e = vals[0]; const out = [e];
+  for (let i = 1; i < vals.length; i++) { e = vals[i] * k + e * (1 - k); out.push(e); }
+  return out;
+}
+// Session instances intersecting [t0,t1]: {name,color,line,t0,t1,hi,lo}
+function sessionInstances(t0, t1) {
+  const out = [];
+  const day0 = Math.floor((t0 + TEHRAN) / 86400) * 86400 - TEHRAN;
+  for (let d = day0 - 86400; d < t1 + 86400; d += 86400)
+    for (const s of SESSIONS) {
+      const a = d + s.start * 60, b = d + s.end * 60;
+      if (b < t0 || a > t1) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (const c of m1) if (c.t >= a && c.t < b) { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); }
+      out.push({ ...s, t0: a, t1: b, hi: isFinite(hi) ? hi : null, lo: isFinite(lo) ? lo : null });
+    }
+  return out;
+}
+// Leftover liquidity: session H/L from the last 5 days not swept by later price.
+function leftoverLiquidity() {
+  if (!m1.length) return [];
+  const last = m1[m1.length - 1].t, out = [];
+  for (const s of sessionInstances(last - 5 * 86400, last)) {
+    if (s.t1 >= last) continue;
+    for (const [kind, price] of [['H', s.hi], ['L', s.lo]]) {
+      if (price == null) continue;
+      const swept = m1.some(c => c.t >= s.t1 && (kind === 'H' ? c.h > price : c.l < price));
+      if (!swept) out.push({ price, label: `${s.name} ${kind} ${price.toFixed(2)}`, color: s.line });
+    }
+  }
+  return out.slice(-14);
+}
+function fmtTime(t) {
+  const d = new Date((t + TEHRAN) * 1000);
+  return d.toISOString().slice(5, 10) + ' ' + d.toISOString().slice(11, 16);
+}
+function draw() {
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
+  const axisW = 64, plotW = W - axisW, plotH = H - 22;
+  const vis = candles.slice(view.start, view.start + view.count);
+  if (!vis.length) return;
+  let hi = -Infinity, lo = Infinity;
+  for (const c of vis) { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); }
+  const pad = (hi - lo) * 0.08 || 1; hi += pad; lo -= pad;
+  const x = i => (i + 0.5) / view.count * plotW;
+  const y = p => (hi - p) / (hi - lo) * plotH;
+  const t2x = t => x((t - vis[0].t) / TFS[tf] - 0.5) + (plotW / view.count) / 2;
+  cv._geom = { plotW, plotH, hi, lo, t0: vis[0].t };
+  // grid + price axis
+  ctx.font = '11px system-ui'; ctx.textBaseline = 'middle';
+  for (let i = 0; i <= 6; i++) {
+    const p = lo + (hi - lo) * i / 6, yy = y(p);
+    ctx.strokeStyle = '#21262d'; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
+    ctx.fillStyle = '#8b949e'; ctx.fillText(p.toFixed(2), plotW + 6, yy);
+  }
+  // session boxes
+  if (document.getElementById('optSessions').checked) {
+    for (const s of sessionInstances(vis[0].t, vis[vis.length - 1].t + TFS[tf])) {
+      const a = Math.max(0, t2x(s.t0)), b = Math.min(plotW, t2x(s.t1));
+      if (b <= a) continue;
+      ctx.fillStyle = s.color; ctx.fillRect(a, 0, b - a, plotH);
+      ctx.fillStyle = s.line;
+      if (b - a > 46) ctx.fillText(s.name, a + 4, 10);
+      if (s.hi != null) for (const p of [s.hi, s.lo]) {
+        ctx.strokeStyle = s.line; ctx.setLineDash([2, 4]);
+        ctx.beginPath(); ctx.moveTo(a, y(p)); ctx.lineTo(b, y(p)); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+  }
+  // leftover liquidity
+  if (document.getElementById('optLiq').checked) {
+    for (const L of leftoverLiquidity()) {
+      if (L.price > hi || L.price < lo) continue;
+      ctx.strokeStyle = L.color; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y(L.price)); ctx.lineTo(plotW, y(L.price)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = L.color; ctx.fillText(L.label, 6, y(L.price) - 8);
+    }
+  }
+  // user zones + lines
+  for (const z of drawings.zones) {
+    const a = t2x(z.t0), b = t2x(z.t1);
+    ctx.fillStyle = 'rgba(240,185,11,.16)'; ctx.fillRect(Math.min(a, b), y(Math.max(z.p0, z.p1)), Math.abs(b - a), Math.abs(y(z.p0) - y(z.p1)));
+    ctx.strokeStyle = '#f0b90b'; ctx.strokeRect(Math.min(a, b), y(Math.max(z.p0, z.p1)), Math.abs(b - a), Math.abs(y(z.p0) - y(z.p1)));
+  }
+  for (const p of drawings.lines) {
+    ctx.strokeStyle = '#bc8cff'; ctx.beginPath(); ctx.moveTo(0, y(p)); ctx.lineTo(plotW, y(p)); ctx.stroke();
+    ctx.fillStyle = '#bc8cff'; ctx.fillText(p.toFixed(2), plotW + 6, y(p) - 8);
+  }
+  if (drag && drag.kind === 'zone') {
+    ctx.strokeStyle = '#f0b90b';
+    ctx.strokeRect(Math.min(drag.x0, drag.x1), Math.min(drag.y0, drag.y1), Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
+  }
+  // candles
+  const bw = Math.max(1, plotW / view.count * 0.65);
+  vis.forEach((c, i) => {
+    const up = c.c >= c.o; ctx.fillStyle = ctx.strokeStyle = up ? '#3fb68b' : '#f85149';
+    ctx.beginPath(); ctx.moveTo(x(i), y(c.h)); ctx.lineTo(x(i), y(c.l)); ctx.stroke();
+    const top = y(Math.max(c.o, c.c)), hgt = Math.max(1, Math.abs(y(c.o) - y(c.c)));
+    ctx.fillRect(x(i) - bw / 2, top, bw, hgt);
+  });
+  // EMA
+  if (document.getElementById('optEma').checked) {
+    const closes = candles.map(c => c.c);
+    for (const [n, col] of [[20, '#f0b90b'], [50, '#388bfd']]) {
+      const e = ema(closes, n); ctx.strokeStyle = col; ctx.beginPath();
+      vis.forEach((c, i) => { const px = x(i), py = y(e[view.start + i]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.stroke();
+    }
+  }
+  // time axis + crosshair
+  ctx.fillStyle = '#8b949e';
+  const step = Math.max(1, Math.floor(view.count / 6));
+  vis.forEach((c, i) => { if (i % step === 0) ctx.fillText(fmtTime(c.t), x(i) - 24, plotH + 11); });
+  if (mouse && mouse.x < plotW && mouse.y < plotH) {
+    ctx.strokeStyle = '#484f58'; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(mouse.x, 0); ctx.lineTo(mouse.x, plotH);
+    ctx.moveTo(0, mouse.y); ctx.lineTo(plotW, mouse.y); ctx.stroke(); ctx.setLineDash([]);
+    const p = hi - mouse.y / plotH * (hi - lo);
+    const i = Math.min(vis.length - 1, Math.max(0, Math.floor(mouse.x / plotW * view.count)));
+    const c = vis[i];
+    document.getElementById('info').textContent =
+      `${tf} · ${fmtTime(c.t)} Tehran · O ${c.o.toFixed(2)} H ${c.h.toFixed(2)} L ${c.l.toFixed(2)} C ${c.c.toFixed(2)} · cursor ${p.toFixed(2)} · source: ${sourceLabel}`;
+  }
+}
+function setTF(name) {
+  tf = name; candles = aggregate(TFS[tf]);
+  view.count = Math.min(220, candles.length);
+  view.start = Math.max(0, candles.length - view.count);
+  document.querySelectorAll('#tfs button').forEach(b => b.classList.toggle('on', b.textContent === tf));
+  draw();
+}
+function saveDrawings() { localStorage.setItem('kc-drawings', JSON.stringify(drawings)); }
+function pos(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+function priceAt(yy) { const g = cv._geom; return g.hi - yy / g.plotH * (g.hi - g.lo); }
+function timeAt(xx) { const g = cv._geom; return g.t0 + (xx / g.plotW * view.count) * TFS[tf]; }
+
+cv.addEventListener('pointerdown', e => {
+  const p = pos(e); cv.setPointerCapture(e.pointerId);
+  if (tool === 'zone') drag = { kind: 'zone', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  else if (tool === 'line') { drawings.lines.push(+priceAt(p.y).toFixed(2)); saveDrawings(); setTool(null); draw(); }
+  else drag = { kind: 'pan', x0: p.x, start0: view.start };
+});
+cv.addEventListener('pointermove', e => {
+  mouse = pos(e);
+  if (drag?.kind === 'pan') {
+    const per = cv._geom.plotW / view.count;
+    view.start = Math.max(0, Math.min(candles.length - 10, drag.start0 - Math.round((mouse.x - drag.x0) / per)));
+  } else if (drag?.kind === 'zone') { drag.x1 = mouse.x; drag.y1 = mouse.y; }
+  draw();
+});
+cv.addEventListener('pointerup', () => {
+  if (drag?.kind === 'zone' && Math.abs(drag.x1 - drag.x0) > 4) {
+    drawings.zones.push({ t0: timeAt(drag.x0), t1: timeAt(drag.x1), p0: +priceAt(drag.y0).toFixed(2), p1: +priceAt(drag.y1).toFixed(2) });
+    saveDrawings(); setTool(null);
+  }
+  drag = null; draw();
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = e.deltaY > 0 ? 1.2 : 0.83;
+  view.count = Math.max(30, Math.min(candles.length, Math.round(view.count * f)));
+  view.start = Math.max(0, Math.min(candles.length - view.count, view.start));
+  draw();
+}, { passive: false });
+function setTool(t) {
+  tool = t;
+  document.getElementById('toolZone').classList.toggle('on', t === 'zone');
+  document.getElementById('toolLine').classList.toggle('on', t === 'line');
+}
+document.getElementById('toolZone').onclick = () => setTool(tool === 'zone' ? null : 'zone');
+document.getElementById('toolLine').onclick = () => setTool(tool === 'line' ? null : 'line');
+document.getElementById('clearDraw').onclick = () => { drawings = { zones: [], lines: [] }; saveDrawings(); draw(); };
+for (const id of ['optSessions', 'optLiq', 'optEma']) document.getElementById(id).onchange = draw;
+document.getElementById('fileInput').onchange = async e => {
+  if (!e.target.files[0]) return;
+  const d = await FileAdapter.load(e.target.files[0]);
+  m1 = d.candles; sourceLabel = d.source; setTF(tf);
+};
+addEventListener('resize', draw);
+
+const tfsEl = document.getElementById('tfs');
+for (const name of Object.keys(TFS)) {
+  const b = document.createElement('button'); b.textContent = name;
+  b.onclick = () => setTF(name); tfsEl.appendChild(b);
+}
+SampleAdapter.load().then(d => {
+  m1 = d.candles;
+  const last = m1[m1.length - 1];
+  sourceLabel = `${d.source} · last candle ${fmtTime(last.t)} Tehran (cached, not live)`;
+  document.getElementById('info').textContent = sourceLabel;
+  setTF('M15');
+}).catch(err => { document.getElementById('info').textContent = 'Data error: ' + err.message + ' — serve over http (see README), file:// blocks fetch.'; });
