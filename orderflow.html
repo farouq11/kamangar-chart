@@ -1,0 +1,60 @@
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>پنل اوردرفلو طلا — HUNTING</title>
+<style>body{font-family:system-ui;background:#0b0f14;color:#e8eef5;margin:0;padding:16px}
+.card{background:#131a22;border:1px solid #26313d;border-radius:16px;padding:16px;max-width:720px;margin:auto}
+h1{font-size:20px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.box{background:#0e141b;border-radius:12px;padding:12px}.big{font-size:24px;font-weight:800}
+.buy{color:#2ecc71}.sell{color:#ff5c5c}.muted{color:#93a4b5}button{background:#f5c542;border:0;border-radius:10px;padding:10px 16px;font-weight:700}</style></head>
+<body><div class="card"><h1>پنل اوردرفلو طلا — HUNTING</h1>
+<p class="muted" id="time">در حال دریافت…</p>
+<div class="grid">
+<div class="box">قیمت OKX<div class="big" id="mid">—</div></div>
+<div class="box">دلتا<div class="big" id="delta">—</div></div>
+<div class="box">امتیاز بای<div class="big buy" id="bscore">—</div></div>
+<div class="box">امتیاز سل<div class="big sell" id="sscore">—</div></div>
+<div class="box">دیوار خرید<div class="big" id="bidwall">—</div></div>
+<div class="box">دیوار فروش<div class="big" id="askwall">—</div></div>
+<div class="box">POC<div class="big" id="poc">—</div></div>
+<div class="box">لانگ/شورت<div class="big" id="ls">—</div></div>
+</div>
+<p id="verdict" style="font-weight:800"></p>
+<p class="muted">چک‌لیست: سطح مهم، هانت، جذب، اجماع، چاک، امتیاز بالای 70، ریسک داخل سقف. هرکدام قرمز = NO TRADE.
+دیوار دفتر قابل لغو است؛ اختلاف پایه OKX با اسپات را کم کنید.</p>
+<button onclick="load()">تازه‌سازی</button></div>
+<script>
+const API='https://www.okx.com/api/v5';
+async function j(u){const r=await fetch(u);return (await r.json()).data}
+async function load(){
+ try{
+  const book=(await j(API+'/market/books?instId=XAU-USDT-SWAP&sz=100'))[0];
+  const asks=book.asks.map(x=>[+x[0],+x[1]]),bids=book.bids.map(x=>[+x[0],+x[1]]);
+  const mid=(asks[0][0]+bids[0][0])/2;
+  let rows=[],after='';
+  for(let i=0;i<6;i++){const b=await j(API+'/market/trades?instId=XAU-USDT-SWAP&limit=500'+(after?'&after='+after:''));rows=rows.concat(b);after=b[b.length-1].tradeId}
+  let buy=0,sell=0;const prof={};
+  for(const r of rows){const s=+r.sz;if(r.side==='buy')buy+=s;else sell+=s;
+    const k=Math.round(+r.px*2)/2;prof[k]=(prof[k]||0)+s}
+  const dp=100*(buy-sell)/(buy+sell);
+  const poc=Object.keys(prof).reduce((a,b)=>prof[a]>prof[b]?a:b);
+  const aw=asks.reduce((a,b)=>b[1]>a[1]?b:a),bw=bids.reduce((a,b)=>b[1]>a[1]?b:a);
+  let bs=0,ss=0;
+  if(dp>=20)bs+=25; if(dp<=-20)ss+=25;
+  if(Math.abs(mid-poc)<=1){bs+=10;ss+=10}
+  if(mid-bw[0]<=5)bs+=20; if(aw[0]-mid<=5)ss+=20;
+  const ls=await j(API+'/rubik/stat/contracts/long-short-account-ratio?ccy=XAU&period=5m');
+  const lsv=+ls[0][1]; if(lsv>=3)ss+=10; if(lsv<=0.4)bs+=10;
+  midEl.textContent=mid.toFixed(2);delta.textContent=(dp>=0?'+':'')+dp.toFixed(1)+'%';
+  bscore.textContent=bs+' / 100';sscore.textContent=ss+' / 100';
+  bidwall.textContent=bw[0];askwall.textContent=aw[0];pocEl.textContent=poc;lsEl.textContent=lsv;
+  verdict.textContent=(bs>=70?'سیگنال بای کامل':ss>=70?'سیگنال سل کامل':'NO TRADE — ستاپ کامل نیست');
+  time.textContent='آخرین به‌روزرسانی: '+new Date().toLocaleTimeString('fa-IR');
+ }catch(e){verdict.textContent='خطای دریافت داده: '+e.message}
+}
+const midEl=document.getElementById('mid'),delta=document.getElementById('delta'),
+bscore=document.getElementById('bscore'),sscore=document.getElementById('sscore'),
+bidwall=document.getElementById('bidwall'),askwall=document.getElementById('askwall'),
+pocEl=document.getElementById('poc'),lsEl=document.getElementById('ls'),
+verdict=document.getElementById('verdict'),time=document.getElementById('time');
+load();setInterval(load,20000);
+</script></body></html>
